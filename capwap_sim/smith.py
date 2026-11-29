@@ -35,6 +35,23 @@ G = 9.81  # m/s²
 
 # ----------------------------------------------------------------------------- dados
 @dataclass
+class Emenda:
+    """
+    Emenda entre elementos pré-moldados, modelada como uma mola especial no lugar da mola da estaca:
+      - k_fator: rigidez da emenda / rigidez E·A/dz do segmento (1 = emenda perfeita)
+      - massa:   massa concentrada do anel/luva metálica (kg)
+      - soldada: True -> transmite tração; False -> só compressão (encaixe / solda rompida)
+      - folga:   folga inicial (m): a emenda só começa a comprimir depois de fechar a folga
+    """
+    z: float               # profundidade a partir do topo da estaca (m)
+    tipo: str = "soldada_boa"
+    k_fator: float = 1.0
+    massa: float = 0.0
+    soldada: bool = True
+    folga: float = 0.0
+
+
+@dataclass
 class Estaca:
     """Estaca (ou composição de hastes do SPT) uniforme."""
     nome: str
@@ -48,6 +65,7 @@ class Estaca:
     largura: float        # lado/diâmetro (m) — usado em correlações de quake
     prof_sensor: float = 0.5        # posição dos sensores abaixo do topo (m)
     massa_extra_ponta: float = 0.0  # ex.: amostrador do SPT (kg)
+    emendas: tuple = ()             # tuple[Emenda, ...]
 
     @property
     def c(self) -> float:
@@ -119,6 +137,7 @@ class Geometria:
     z_topo: np.ndarray    # profundidade do topo de cada segmento a partir do TOPO da estaca (m)
     g: int                # índice do nó do sensor
     L_abaixo_sensor: float  # comprimento da estaca abaixo do sensor (m) -> usado no 2L/c
+    j_emendas: tuple = ()   # índice da mola (entre seg j e j+1) de cada emenda
 
     def prof_terreno(self, estaca: Estaca):
         """Profundidade (a partir do terreno) do topo e da base de cada segmento."""
@@ -133,7 +152,8 @@ def discretizar(estaca: Estaca, dz_alvo: float = 0.5) -> Geometria:
     # mola g está na profundidade (g+1)*dz; escolhe a mais próxima dos sensores
     g = int(min(max(round(estaca.prof_sensor / dz) - 1, 0), n - 2))
     L_abaixo = estaca.L - (g + 1) * dz
-    return Geometria(n=n, dz=dz, z_topo=z_topo, g=g, L_abaixo_sensor=L_abaixo)
+    j_em = tuple(int(min(max(round(em.z / dz) - 1, g + 1), n - 2)) for em in estaca.emendas)
+    return Geometria(n=n, dz=dz, z_topo=z_topo, g=g, L_abaixo_sensor=L_abaixo, j_emendas=j_em)
 
 
 # ----------------------------------------------------------------------------- solver
@@ -194,16 +214,26 @@ def simular(estaca: Estaca, geo: Geometria, solo: SoloSegmentos,
     m_seg = estaca.rho * estaca.A * geo.dz
     k_seg = estaca.E * estaca.A / geo.dz
     n = geo.n
+    # molas e massas da estaca (com emendas)
+    m_est = np.full(n, m_seg)
+    k_est = np.full(n - 1, k_seg)
+    uni_est = np.zeros(n - 1, bool)
+    gap_est = np.zeros(n - 1)
+    for em, j in zip(estaca.emendas, geo.j_emendas):
+        k_est[j] = k_seg * em.k_fator
+        uni_est[j] = not em.soldada
+        gap_est[j] = em.folga
+        m_est[j] += 0.5 * em.massa
+        m_est[j + 1] += 0.5 * em.massa
 
     # ---------- montagem dos nós
     if martelo is not None:
         # nós: [pilão, capacete, seg0 ... seg n-1]
         off = 2
-        m = np.concatenate([[martelo.massa, martelo.massa_capacete], np.full(n, m_seg)])
-        k = np.concatenate([[martelo.k_cepo, _k_contato(estaca, geo, martelo)], np.full(n - 1, k_seg)])
-        unilateral = np.zeros(n + 1, bool)
-        unilateral[0] = True
-        unilateral[1] = not martelo.capacete_solidario
+        m = np.concatenate([[martelo.massa, martelo.massa_capacete], m_est])
+        k = np.concatenate([[martelo.k_cepo, _k_contato(estaca, geo, martelo)], k_est])
+        unilateral = np.concatenate([[True, not martelo.capacete_solidario], uni_est])
+        gap = np.concatenate([[0.0, 0.0], gap_est])
         e = np.ones(n + 1)
         e[0] = martelo.e_cepo
         e[1] = martelo.e_coxim if martelo.k_coxim is not None else 1.0
@@ -212,9 +242,10 @@ def simular(estaca: Estaca, geo: Geometria, solo: SoloSegmentos,
         # nós: [seg g ... seg n-1]  (nó 0 com velocidade imposta)
         off = -geo.g
         i_ini = geo.g
-        m = np.full(n - geo.g, m_seg)
-        k = np.full(n - geo.g - 1, k_seg)
-        unilateral = np.zeros(k.size, bool)
+        m = m_est[geo.g:].copy()
+        k = k_est[geo.g:].copy()
+        unilateral = uni_est[geo.g:].copy()
+        gap = gap_est[geo.g:].copy()
         e = np.ones(k.size)
     m[-1] += estaca.massa_extra_ponta
 
@@ -268,6 +299,7 @@ def simular(estaca: Estaca, geo: Geometria, solo: SoloSegmentos,
         c = u[:-1] - u[1:]
         Fs = k * c
         if unilateral.any():
+            c = c - gap                      # folga: só comprime depois de fechar
             carregando = c >= cmax
             np.maximum(cmax, np.where(unilateral, c, 0.0), out=cmax)
             Fu = np.where(carregando, k * c, k * cmax - (k / e2) * (cmax - c))

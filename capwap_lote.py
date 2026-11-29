@@ -5,7 +5,8 @@ Roda o CAPWAP simplificado (ajuste de sinais) num subconjunto do banco.
     python capwap_lote.py --n 200
 
 Salva saida/capwap.csv com Ru ajustado, MQ e o Ru verdadeiro para comparar com o Case.
-Cada caso leva ~1 s; os sinais usados são os "medidos" (com ruído).
+Cada caso leva ~1 s; os sinais usados são os "medidos" (com ruído). Como um analista real,
+o ajuste usa o c ADOTADO no PDA e modela a estaca SEM emendas (erro de modelo proposital).
 """
 import argparse
 import time
@@ -34,7 +35,9 @@ for k, i in enumerate(idx):
     cw = ajustar(t, F, v, est, geo, x0=[rot["RMX_0.5_kN"], 0.3, 1.5, 2.5, 3.0, 0.4, 0.5])
     linhas.append({"id": int(rot["id"]), "Ru_kN": rot["Ru_kN"], "Ru_mob_kN": rot["Ru_mob_kN"],
                    "f_ponta": rot["f_ponta"], "RMX_0.5_kN": rot["RMX_0.5_kN"], "RSP_0.5_kN": rot["RSP_0.5_kN"],
-                   "mobilizacao": rot["mobilizacao"], "tipo_ponta": rot["tipo_ponta"], **cw})
+                   "mobilizacao": rot["mobilizacao"], "tipo_ponta": rot["tipo_ponta"],
+                   "familia": rot["familia"], "com_emenda": rot["com_emenda"], "emenda_pior": rot["emenda_pior"],
+                   "erro_c": rot["erro_c"], "divisao": rot["divisao"], **cw})
     print(f"  {k+1:>4}/{len(idx)}  Ru {rot['Ru_kN']:7.0f}  CAPWAP {cw['cw_Ru_kN']:7.0f}  "
           f"MQ {cw['cw_MQ']:.3f}   ({time.time()-t0:.0f} s)")
 pd.DataFrame(linhas).to_csv(f"{a.pasta}/capwap.csv", index=False, sep=";", decimal=",", encoding="utf-8-sig")

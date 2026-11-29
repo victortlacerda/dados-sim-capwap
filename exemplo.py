@@ -26,17 +26,28 @@ AZUL = (21 / 255, 102 / 255, 209 / 255)
 ap = argparse.ArgumentParser()
 ap.add_argument("--semente", type=int, default=1)
 ap.add_argument("--sem-capwap", action="store_true")
+ap.add_argument("--familia", choices=["concreto", "tubo"], default=None)
+ap.add_argument("--emenda", action="store_true", default=None, help="força estaca com emendas (concreto)")
 args = ap.parse_args()
 
+if args.emenda and args.familia is None:
+    args.familia = "concreto"          # emendas só existem nas pré-moldadas de concreto
 rng = np.random.default_rng(args.semente)
 out = None
 while out is None:
-    out = caso_pda(rng, 0)
-t, F, Zv, rot, perfil = out
+    out = caso_pda(rng, 0, familia=args.familia, com_emenda=args.emenda)
+t, F, Zv, rot, perfil_arr, _ = out
+perfil = {"N": perfil_arr[0][~np.isnan(perfil_arr[0])], "tipo": perfil_arr[1][~np.isnan(perfil_arr[1])].astype(int)}
 
 print("=" * 70)
 print(f" ESTACA  {rot['estaca']}   L = {rot['L_m']:.1f} m (cravado {rot['L_cravado_m']:.1f} m)")
-print(f"         c = {rot['c_m_s']:.0f} m/s   Z = {rot['Z_kN_s_m']:.0f} kN·s/m   2L/c = {rot['2L_c_ms']:.1f} ms")
+print(f"         c real = {rot['c_real_m_s']:.0f} m/s | c adotado no PDA = {rot['c_adotado_m_s']:.0f} m/s "
+      f"({rot['modo_c']}, erro {100*rot['erro_c']:+.1f}%)   2L/c = {rot['2L_c_ms']:.1f} ms")
+if rot["n_emendas"]:
+    print(f"         emendas: {rot['n_emendas']} em z = {rot['emendas_z_m'].replace('|', ', ')} m "
+          f"({rot['emendas_tipo'].replace('|', ', ')})")
+else:
+    print("         sem emendas (monolítica)")
 print(f" MARTELO {rot['martelo']}  {rot['massa_martelo_kg']:.0f} kg  h = {rot['h_queda_m']:.2f} m  "
       f"(η = {rot['eficiencia_queda']:.2f})")
 print("-" * 70)
@@ -89,6 +100,10 @@ b = ax[1]
 N = perfil["N"]; z = np.arange(len(N)) + 0.5
 b.barh(z, N, height=0.9, color=[plt.cm.YlOrBr(0.25 + 0.15 * k) for k in perfil["tipo"]])
 b.axhline(rot["L_cravado_m"], color=AZUL, lw=2)
+for z in ([float(x) for x in str(rot["emendas_z_m"]).split("|")] if rot["n_emendas"] else []):
+    zt = z - (rot["L_m"] - rot["L_cravado_m"])
+    b.axhline(zt, color=AZUL, lw=1, ls=":")
+    b.text(b.get_xlim()[1] * 0.98, zt - 0.2, "emenda", color=AZUL, fontsize=8, ha="right")
 b.text(1, rot["L_cravado_m"] - 0.3, "ponta", color=AZUL, fontsize=9)
 b.invert_yaxis(); b.set_xlabel("N_SPT"); b.set_ylabel("profundidade (m)")
 b.set_title("sondagem", fontsize=10)

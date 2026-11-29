@@ -38,6 +38,8 @@ md = ["# Resumo das análises — banco sintético PDA/CAPWAP\n"]
 df = ler("rotulos_pda.csv")
 mob = df["mobilizacao"] >= a.mob_min
 md.append(f"- Casos de PDA: **{len(df)}** ({mob.sum()} com mobilização ≥ {a.mob_min:.0%})\n")
+if "estrato" in df:
+    md.append(f"- Estratos: {df['estrato'].nunique()} | divisão: {df['divisao'].value_counts().to_dict()}\n")
 
 
 def md_tab(d: pd.DataFrame) -> str:
@@ -46,7 +48,8 @@ def md_tab(d: pd.DataFrame) -> str:
     cols = [str(d.index.name or "")] + [str(c) for c in d.columns]
     linhas = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for i, row in d.iterrows():
-        cel = [f"{x:.3g}" if isinstance(x, (float, np.floating)) else str(x) for x in row.values]
+        cel = [(str(int(x)) if float(x).is_integer() else f"{x:.3g}") if isinstance(x, (float, np.floating))
+               else str(x) for x in row.values]
         linhas.append("| " + " | ".join([str(i)] + cel) + " |")
     return "\n".join(linhas)
 
@@ -122,7 +125,7 @@ salvar(fig, "F3_mobilizacao_vs_nega.png")
 
 # ------------------------------------------------------------------ F4 energia × N_SPT
 fig, ax = plt.subplots(1, 3, figsize=(15, 4.5))
-cor = np.where(df["familia"] == "concreto", 0, 1)
+cor = np.where(df["familia"] == "concreto", 0, 1)   # 0 concreto, 1 tubo de aço
 for f, c, nome in [(0, AZUL, "concreto"), (1, "0.55", "metálica")]:
     s = df[cor == f]
     ax[0].scatter(s["N_ponta"], s["EMX_J"] / 1e3, s=9, color=c, alpha=0.6, label=nome)
@@ -139,6 +142,60 @@ for x in ax:
 salvar(fig, "F4_energia_vs_NSPT.png")
 corr = df[["EMX_J", "nega_mm", "N_ponta", "N_medio_fuste", "Ru_kN", "Ru_decourt_kN"]].corr(method="spearman")
 md.append("\n## Correlação de Spearman (PDA × SPT)\n\n" + md_tab(corr.round(2)) + "\n")
+
+# ------------------------------------------------------------------ F7 incerteza no c do concreto
+con = df[df["familia"] == "concreto"]
+if len(con):
+    fig, ax = plt.subplots(1, 2, figsize=(12, 4.5))
+    for modo, c in [("padrao", AZUL), ("estimada", "0.55")]:
+        s_ = con[con["modo_c"] == modo]
+        ax[0].scatter(100 * s_["erro_c"], s_["RMX_0.6_kN"] / s_["Ru_mob_kN"], s=8, color=c, alpha=0.5,
+                      label=f"c {modo}")
+    ax[0].axhline(1, color=CINZA, ls="--", lw=0.8); ax[0].axvline(0, color=CINZA, lw=0.6)
+    ax[0].set_xlabel("erro no c adotado (%)"); ax[0].set_ylabel("RMX(0,6) / Ru mobilizado")
+    ax[0].set_title("Concreto: efeito do c adotado no método Case", fontsize=10); ax[0].legend(fontsize=8)
+    faixas = pd.cut(100 * con["erro_c"], [-25, -10, -5, -2, 2, 5, 10, 25])
+    g = con.assign(err=(con["RMX_0.6_kN"] / con["Ru_mob_kN"] - 1).abs()).groupby(faixas, observed=True)["err"]
+    ax[1].bar(range(len(g)), g.mean().values, color=AZUL, alpha=0.8)
+    ax[1].set_xticks(range(len(g))); ax[1].set_xticklabels([str(i) for i in g.mean().index], fontsize=8, rotation=20)
+    ax[1].set_xlabel("faixa de erro no c (%)"); ax[1].set_ylabel("|RMX(0,6)/Ru_mob − 1| médio")
+    for x in ax:
+        x.grid(alpha=0.3)
+    salvar(fig, "F7_incerteza_c_concreto.png")
+    md.append("\n## Concreto: erro do Case por faixa de erro no c adotado\n\n" +
+              md_tab(g.agg(["count", "mean", "median"]).round(3)) + "\n")
+
+# ------------------------------------------------------------------ F8 emendas
+if "emenda_pior" in df:
+    con = df[df["familia"] == "concreto"].copy()
+    con["err_case"] = (con["RMX_0.6_kN"] / con["Ru_mob_kN"] - 1).abs()
+    ordem = ["nenhuma", "soldada_boa", "soldada_imperfeita", "folga"]
+    dados = [con.loc[con["emenda_pior"] == o, "err_case"].values for o in ordem]
+    fig, ax = plt.subplots(1, 2, figsize=(12, 4.5))
+    bp = ax[0].boxplot([d if len(d) else [np.nan] for d in dados], showfliers=False, patch_artist=True)
+    for b in bp["boxes"]:
+        b.set(facecolor=(*AZUL, 0.3), edgecolor=AZUL)
+    ax[0].set_xticks(range(1, 5)); ax[0].set_xticklabels(["sem emenda", "soldada boa", "soldada imperf.", "com folga"])
+    ax[0].set_ylabel("|RMX(0,6)/Ru_mob − 1|"); ax[0].set_title("Erro do Case pela pior emenda da estaca", fontsize=10)
+    ax[1].scatter(con["emenda_k_min"], con["TSX_MPa"], s=8, color=AZUL, alpha=0.5)
+    ax[1].set_xlabel("k da pior emenda / k da estaca"); ax[1].set_ylabel("TSX (MPa)")
+    ax[1].set_title("Tração máxima × rigidez da pior emenda", fontsize=10)
+    for x in ax:
+        x.grid(alpha=0.3)
+    salvar(fig, "F8_emendas.png")
+    md.append("\n## Concreto: erro do Case pela pior emenda\n\n" +
+              md_tab(con.groupby("emenda_pior")["err_case"].agg(["count", "mean", "median"]).round(3)) + "\n")
+
+# ------------------------------------------------------------------ melhor Jc por família × solo
+ok = df[mob]
+linhas = []
+for (fam, cl), sub in ok.groupby(["familia", "classe_ponta"]):
+    erros = {j: (sub[f"RMX_{j:.1f}_kN"] / sub["Ru_kN"] - 1).abs().mean() for j in JC_PADRAO}
+    jb = min(erros, key=erros.get)
+    linhas.append(dict(familia=fam, classe_ponta=cl, n=len(sub), melhor_Jc_RMX=jb, erro_medio=erros[jb]))
+if linhas:
+    md.append("\n## Melhor Jc (RMX, estacas mobilizadas) por família e solo na ponta\n\n" +
+              md_tab(pd.DataFrame(linhas).set_index("familia").round(3)) + "\n")
 
 # ------------------------------------------------------------------ F5 CAPWAP simplificado
 if os.path.exists(f"{P}/capwap.csv"):

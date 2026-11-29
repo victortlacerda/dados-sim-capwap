@@ -35,6 +35,25 @@ def grandezas_pda(t, F, Zv, Z, A):
     }
 
 
+def primeiro_pico(t, Zv, T):
+    """
+    Índice do primeiro pico de velocidade do impacto (como o PDA): primeiro máximo local
+    (sinal suavizado em 0,5 ms) com valor >= 60% do máximo da janela [início, início + 0,8·2L/c].
+    """
+    dtv = t[1] - t[0]
+    w = max(1, int(round(0.0005 / dtv)))
+    zs = np.convolve(Zv, np.ones(w) / w, mode="same")
+    ini = int(np.argmax(zs > 0.05 * zs.max()))
+    fim = min(len(zs) - 1, ini + max(3, int(0.8 * T / dtv)))
+    lim = 0.6 * zs[ini:fim].max()
+    for i in range(ini + 1, fim):
+        if zs[i] >= lim and zs[i] >= zs[max(i - w, 0):i + w + 1].max():
+            # refina no sinal bruto, perto do pico suavizado
+            j0, j1 = max(i - w, 0), i + w + 1
+            return j0 + int(np.argmax(Zv[j0:j1]))
+    return ini + int(np.argmax(Zv[ini:fim]))
+
+
 def metodo_case(t, F, Zv, L, c, Jc=JC_PADRAO, janela_rmx=0.020, Ru_verdadeiro=None):
     """
     t, F, Zv : sinais no sensor (s, N, N);  L: comprimento abaixo do sensor (m);  c: m/s.
@@ -42,11 +61,7 @@ def metodo_case(t, F, Zv, L, c, Jc=JC_PADRAO, janela_rmx=0.020, Ru_verdadeiro=No
     """
     T = 2.0 * L / c
     dtv = t[1] - t[0]
-    # t1: primeiro pico de velocidade (dentro do primeiro 2L/c após o início do impacto)
-    ini = int(np.argmax(Zv > 0.05 * Zv.max()))
-    fim = ini + max(3, int(0.8 * T / dtv))
-    i1 = ini + int(np.argmax(Zv[ini:fim]))
-    t1 = t[i1]
+    t1 = t[primeiro_pico(t, Zv, T)]
 
     def ondas(t1s):
         F1 = np.interp(t1s, t, F); V1 = np.interp(t1s, t, Zv)

@@ -15,7 +15,9 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from capwap_sim.smith import Estaca, Martelo, SoloSegmentos, discretizar, simular
+from dataclasses import replace
+
+from capwap_sim.smith import Estaca, Martelo, SoloSegmentos, Emenda, discretizar, simular
 from capwap_sim.case import metodo_case
 from capwap_sim.banco import caso_pda
 from capwap_sim.spt import simular_spt
@@ -78,10 +80,46 @@ def test_banco_aleatorio_estavel():
     for i in range(15):
         out = caso_pda(rng, i)
         assert out is not None
-        t, F, Zv, rot, _ = out
+        t, F, Zv, rot, _, _ = out
         assert np.all(np.isfinite(F)) and np.all(np.isfinite(Zv))
         assert 0 < rot["ETR"] < 1
         assert rot["v_residual_ms"] < 0.5
+
+
+def _com_solo(e, geo):
+    z0, z1 = geo.prof_terreno(e)
+    emb = np.clip(z1, 0, None) - np.clip(z0, 0, None)
+    return SoloSegmentos(Ru=30e3 * emb, q=np.full(geo.n, 2.5e-3), J=np.full(geo.n, 0.3),
+                         Ru_ponta=500e3, q_ponta=3e-3, J_ponta=0.5)
+
+
+def test_emenda_perfeita_nao_muda_nada():
+    e = replace(_estaca(), L=24, L_cravado=23)
+    geo0 = discretizar(e, 0.5)
+    r0 = simular(e, geo0, _com_solo(e, geo0), martelo=_martelo())
+    e1 = replace(e, emendas=(Emenda(z=12.0, k_fator=1.0, massa=0.0, soldada=True),))
+    geo1 = discretizar(e1, 0.5)
+    r1 = simular(e1, geo1, _com_solo(e1, geo1), martelo=_martelo())
+    assert np.abs(r1.F - r0.F).max() < 1e-6 * np.abs(r0.F).max()
+
+
+def test_emenda_com_folga_reflete_em_2z_c():
+    """Estaca livre: emenda ruim gera onda refletida (F ≠ Zv) já em t ≈ 2z/c, antes de 2L/c."""
+    e = replace(_estaca(), L=24, L_cravado=23)
+    em = replace(e, emendas=(Emenda(z=10.0, tipo="folga", k_fator=0.4, massa=30.0, soldada=False, folga=0.5e-3),))
+    geo = discretizar(em, 0.5)
+    r = simular(em, geo, _sem_solo(geo.n), martelo=_martelo())
+    z = 10.0 - (geo.g + 1) * geo.dz
+    w = (r.t > 2 * z / e.c) & (r.t < 2 * geo.L_abaixo_sensor / e.c * 0.95)
+    assert np.abs(r.F - r.Zv)[w].max() / r.F.max() > 0.10
+
+
+def test_c_adotado_escala_os_sinais():
+    """Com c adotado = c real o PDA mede o sinal verdadeiro; senão, F escala com E_adot/E_real."""
+    from capwap_sim.banco import _trabalho
+    o = _trabalho((1, 3, "concreto", False, 0.5, None, None))
+    rot = o[3]
+    assert abs(rot["E_adotado_GPa"] / rot["E_real_GPa"] - (1 + rot["erro_c"]) ** 2) < 1e-9
 
 
 def test_spt():

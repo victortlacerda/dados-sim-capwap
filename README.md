@@ -25,6 +25,7 @@ Décourt & Quaresma (1978) para a capacidade a partir do SPT; Odebrecht et al. (
 | `4_analisar.bat` | figuras F1–F6 em `saida/figuras/` e tabelas em `saida/resumo.md` |
 | `5_testes.bat` | verificações físicas do modelo |
 | `6_convergencia.bat` | estabilidade das estatísticas e curva de aprendizado de ML → `saida/convergencia.md` |
+| `7_atualizar_github.bat` | envia as mudanças da pasta para o GitHub (na 1ª vez liga a pasta ao repositório) |
 | `RODAR_TUDO.bat` | tudo acima, em sequência |
 
 Cada geração registra tempo, nº de candidatos, simulações/s e núcleos usados em `saida/log_execucao.txt`.
